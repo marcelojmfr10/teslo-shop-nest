@@ -3,6 +3,9 @@
 /node_modules
 /build
 
+# Prisma Client generado
+/src/generated
+
 /postgres
 
 /static/products
