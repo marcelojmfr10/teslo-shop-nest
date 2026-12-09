@@ -96,6 +96,10 @@
     "collectCoverageFrom": [
       "**/*.(t|j)s"
     ],
+    "coveragePathIgnorePatterns": [
+      "/node_modules/",
+      "/generated/"
+    ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"
   }

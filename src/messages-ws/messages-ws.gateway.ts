@@ -8,7 +8,7 @@ import {
 import { MessagesWsService } from './messages-ws.service';
 import { Server, Socket } from 'socket.io';
 import { NewMessageDto } from './dto/new-message.dto';
-import { User } from 'src/auth/entities/user.entity';
+import { User } from '../auth/entities/user.entity';
 import { JwtService } from '@nestjs/jwt';
 import { JwtPayload } from '../auth/interfaces';
 

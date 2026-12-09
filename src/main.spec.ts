@@ -111,11 +111,15 @@ describe('Main.ts', () => {
     await bootstrap();
     // funciona, quitando la función factory
     // const documentFactory = () => SwaggerModule.createDocument(app, config);
-    expect(SwaggerModule.createDocument).toHaveBeenCalled();
     expect(SwaggerModule.setup).toHaveBeenCalledWith(
       'api',
       expect.anything(),
-      'document',
+      expect.any(Function),
     );
+
+    // el documento se genera solo cuando Swagger ejecuta la factory
+    const documentFactory = (SwaggerModule.setup as jest.Mock).mock.calls[0][2];
+    expect(documentFactory()).toBe('document');
+    expect(SwaggerModule.createDocument).toHaveBeenCalled();
   });
 });
