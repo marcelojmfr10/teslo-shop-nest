@@ -1,9 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthService } from './auth.service';
-import { getRepositoryToken } from '@nestjs/typeorm';
+import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '../generated/prisma/client';
 import { User } from './entities/user.entity';
 import { JwtService } from '@nestjs/jwt';
-import { Repository } from 'typeorm';
 import { CreateUserDto, LoginUserDto } from './dto';
 import * as bcrypt from 'bcrypt';
 import {
@@ -14,14 +14,10 @@ import {
 
 describe('AuthService', () => {
   let authService: AuthService;
-  let userRepository: Repository<User>;
+  let mockPrisma: { user: { create: jest.Mock; findFirst: jest.Mock } };
 
   beforeEach(async () => {
-    const mockUserRepository = {
-      create: jest.fn(),
-      save: jest.fn(),
-      findOne: jest.fn(),
-    };
+    mockPrisma = { user: { create: jest.fn(), findFirst: jest.fn() } };
 
     const mockJwtService = {
       sign: jest.fn().mockReturnValue('mock-jwt-token'),
@@ -30,8 +26,8 @@ describe('AuthService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         {
-          provide: getRepositoryToken(User),
-          useValue: mockUserRepository,
+          provide: PrismaService,
+          useValue: mockPrisma,
         },
         {
           provide: JwtService,
@@ -42,7 +38,6 @@ describe('AuthService', () => {
     }).compile();
 
     authService = module.get<AuthService>(AuthService);
-    userRepository = module.get<Repository<User>>(getRepositoryToken(User));
   });
 
   it('should be defined', () => {
@@ -64,20 +59,27 @@ describe('AuthService', () => {
       roles: ['user'],
     } as User;
 
-    jest.spyOn(userRepository, 'create').mockReturnValue(user);
+    mockPrisma.user.create.mockResolvedValue(user);
     jest.spyOn(bcrypt, 'hashSync').mockReturnValue('adfdafwkere');
 
     const result = await authService.create(dto);
 
     expect(bcrypt.hashSync).toHaveBeenCalledWith('Abc123', 10);
 
-    expect(result).toEqual({
-      email: 'test@google.com',
+    expect(result).toEqual({ user, token: 'mock-jwt-token' });
+  });
+
+  it('should save the email trimmed and in lowercase', async () => {
+    mockPrisma.user.create.mockResolvedValue({ id: '1' });
+
+    await authService.create({
+      email: '  TEst@gmAil.com  ',
+      password: 'Abc123',
       fullName: 'prueba usuario',
-      id: '1',
-      isActive: true,
-      roles: ['user'],
-      token: 'mock-jwt-token',
+    });
+
+    expect(mockPrisma.user.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ email: 'test@gmail.com' }),
     });
   });
 
@@ -88,13 +90,19 @@ describe('AuthService', () => {
       fullName: 'prueba usuario',
     };
 
-    jest
-      .spyOn(userRepository, 'save')
-      .mockRejectedValue({ code: '23505', detail: 'Email already exists' });
+    mockPrisma.user.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: '7.5.0',
+        meta: {
+          driverAdapterError: { cause: { constraint: { fields: ['email'] } } },
+        },
+      }),
+    );
 
     await expect(authService.create(dto)).rejects.toThrow(BadRequestException);
     await expect(authService.create(dto)).rejects.toThrow(
-      'Email already exists',
+      'Key (email)=(test@google.com) already exists.',
     );
   });
 
@@ -104,9 +112,10 @@ describe('AuthService', () => {
     } as CreateUserDto;
 
     const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {}); // para que no se muestren los mensajes en consola
-    jest
-      .spyOn(userRepository, 'save')
-      .mockRejectedValue({ code: '999', detail: 'Unhandled error' });
+    mockPrisma.user.create.mockRejectedValue({
+      code: '999',
+      detail: 'Unhandled error',
+    });
 
     await expect(authService.create(dto)).rejects.toThrow(
       InternalServerErrorException,
@@ -132,33 +141,35 @@ describe('AuthService', () => {
     };
 
     const user = {
-      ...dto,
-      password: 'Abc123',
+      id: '1',
+      email: dto.email,
+      password: 'hashed-password',
       isActive: true,
       roles: ['user'],
       fullName: 'test user',
     } as User;
 
-    jest.spyOn(userRepository, 'findOne').mockResolvedValue(user);
+    mockPrisma.user.findFirst.mockResolvedValue(user);
     jest.spyOn(bcrypt, 'compareSync').mockReturnValue(true);
 
     const result = await authService.login(dto);
+
+    const { password, ...userWithoutPassword } = user;
     expect(result).toEqual({
-      email: 'test@google.com',
-      password: 'Abc123',
-      isActive: true,
-      roles: ['user'],
-      fullName: 'test user',
+      user: userWithoutPassword,
       token: 'mock-jwt-token',
     });
-
-    expect(result.password).toBeDefined();
+    expect(result.user).not.toHaveProperty('password');
+    expect(mockPrisma.user.findFirst).toHaveBeenCalledWith({
+      where: { email: dto.email, isActive: true },
+      omit: { password: false },
+    });
   });
 
   it('should throw an Unauthorized exception if user does not exists', async () => {
     const dto = { email: 'test@google.com' } as LoginUserDto;
 
-    jest.spyOn(userRepository, 'findOne').mockResolvedValue(null);
+    mockPrisma.user.findFirst.mockResolvedValue(null);
 
     await expect(authService.login(dto)).rejects.toThrow(UnauthorizedException);
     await expect(authService.login(dto)).rejects.toThrow(
@@ -169,9 +180,7 @@ describe('AuthService', () => {
   it('should throw an Unauthorized exception if password not match', async () => {
     const dto = { email: 'test@google.com' } as LoginUserDto;
 
-    jest.spyOn(userRepository, 'findOne').mockResolvedValue({
-      password: 'xyz123',
-    } as User);
+    mockPrisma.user.findFirst.mockResolvedValue({ password: 'xyz123' });
 
     jest.spyOn(bcrypt, 'compareSync').mockReturnValue(false);
 
@@ -192,14 +201,6 @@ describe('AuthService', () => {
     } as User;
 
     const result = await authService.checkAuthStatus(user);
-    expect(result).toEqual({
-      id: '1',
-      email: 'test@google.com',
-      password: '123',
-      fullName: 'test user',
-      isActive: false,
-      roles: ['user', 'admin'],
-      token: 'mock-jwt-token',
-    });
+    expect(result).toEqual({ user, token: 'mock-jwt-token' });
   });
 });

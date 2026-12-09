@@ -1,11 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import * as request from 'supertest';
+import request = require('supertest');
 import { App } from 'supertest/types';
 import { AppModule } from './../../../src/app.module';
-import { Repository } from 'typeorm';
-import { User } from '../../../src/auth/entities/user.entity';
-import { getRepositoryToken } from '@nestjs/typeorm';
+import { PrismaService } from '../../../src/prisma/prisma.service';
 
 const testingUser = {
   email: 'testing.user@google.com',
@@ -21,7 +19,7 @@ const testingAdminUser = {
 
 describe('Auth - Login', () => {
   let app: INestApplication<App>;
-  let userRepository: Repository<User>;
+  let prisma: PrismaService;
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -39,25 +37,25 @@ describe('Auth - Login', () => {
 
     await app.init();
 
-    userRepository = app.get<Repository<User>>(getRepositoryToken(User));
+    prisma = app.get(PrismaService);
 
-    userRepository.delete({ email: testingUser.email });
-    userRepository.delete({ email: testingAdminUser.email });
+    await prisma.user.deleteMany({ where: { email: testingUser.email } });
+    await prisma.user.deleteMany({ where: { email: testingAdminUser.email } });
 
-    const responseUser = await request(app.getHttpServer())
-      .post('/auth/register')
-      .send(testingUser);
-    const responseAdmin = await request(app.getHttpServer())
+    await request(app.getHttpServer()).post('/auth/register').send(testingUser);
+    await request(app.getHttpServer())
       .post('/auth/register')
       .send(testingAdminUser);
 
-    await userRepository.update(
-      { email: testingAdminUser.email },
-      { roles: ['admin'] },
-    );
+    await prisma.user.update({
+      where: { email: testingAdminUser.email },
+      data: { roles: ['admin'] },
+    });
   });
 
   afterAll(async () => {
+    await prisma.user.deleteMany({ where: { email: testingUser.email } });
+    await prisma.user.deleteMany({ where: { email: testingAdminUser.email } });
     await app.close();
   });
 
@@ -114,13 +112,15 @@ describe('Auth - Login', () => {
       .post('/auth/login')
       .send({ email: testingUser.email, password: testingUser.password });
 
-    console.log(response.body);
-
     expect(response.status).toBe(201);
     expect(response.body).toEqual({
-      id: expect.any(String),
-      email: testingUser.email,
-      password: expect.any(String),
+      user: {
+        id: expect.any(String),
+        email: testingUser.email,
+        fullName: testingUser.fullName,
+        isActive: true,
+        roles: ['user'],
+      },
       token: expect.any(String),
     });
   });

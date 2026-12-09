@@ -1,11 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import * as request from 'supertest';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import request = require('supertest');
 
 import { AppModule } from '../../../src/app.module';
-import { User } from '../../../src/auth/entities/user.entity';
+import { PrismaService } from '../../../src/prisma/prisma.service';
 
 const testingUser = {
   email: 'testing.user@google.com',
@@ -15,7 +13,7 @@ const testingUser = {
 
 describe('AuthModule Register (e2e)', () => {
   let app: INestApplication;
-  let userRepository: Repository<User>;
+  let prisma: PrismaService;
 
   beforeEach(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -31,11 +29,11 @@ describe('AuthModule Register (e2e)', () => {
     );
     await app.init();
 
-    userRepository = app.get<Repository<User>>(getRepositoryToken(User));
+    prisma = app.get(PrismaService);
   });
 
   afterEach(async () => {
-    await userRepository.delete({ email: testingUser.email });
+    await prisma.user.deleteMany({ where: { email: testingUser.email } });
     await app.close();
   });
 
@@ -99,11 +97,13 @@ describe('AuthModule Register (e2e)', () => {
 
     expect(response.status).toBe(201);
     expect(response.body).toEqual({
-      id: expect.any(String),
-      email: 'testing.user@google.com',
-      fullName: 'Testing user',
-      isActive: true,
-      roles: ['user'],
+      user: {
+        id: expect.any(String),
+        email: 'testing.user@google.com',
+        fullName: 'Testing user',
+        isActive: true,
+        roles: ['user'],
+      },
       token: expect.any(String),
     });
   });

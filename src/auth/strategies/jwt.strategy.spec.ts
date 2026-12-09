@@ -1,8 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtStrategy } from './jwt.strategy';
-import { Repository } from 'typeorm';
+import { PrismaService } from '../../prisma/prisma.service';
 import { User } from '../entities/user.entity';
-import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
 import { JwtPayload } from '../interfaces';
 import { UnauthorizedException } from '@nestjs/common';
@@ -10,12 +9,10 @@ import { UnauthorizedException } from '@nestjs/common';
 describe('JwtStrategy', () => {
   let strategy: JwtStrategy;
 
-  let userRepository: Repository<User>;
+  const findUnique = jest.fn();
 
   beforeEach(async () => {
-    const mockUserRepository = {
-      findOneBy: jest.fn(),
-    };
+    findUnique.mockReset();
 
     const mockConfigService = {
       get: jest.fn().mockReturnValue('test-secret'),
@@ -25,8 +22,8 @@ describe('JwtStrategy', () => {
       providers: [
         JwtStrategy,
         {
-          provide: getRepositoryToken(User),
-          useValue: mockUserRepository,
+          provide: PrismaService,
+          useValue: { user: { findUnique } },
         },
         {
           provide: ConfigService,
@@ -36,7 +33,6 @@ describe('JwtStrategy', () => {
     }).compile();
 
     strategy = module.get<JwtStrategy>(JwtStrategy);
-    userRepository = module.get<Repository<User>>(getRepositoryToken(User));
   });
 
   it('should be defined', () => {
@@ -49,12 +45,12 @@ describe('JwtStrategy', () => {
     };
     const mockUser = { id: '1234', isActive: true } as User;
 
-    jest.spyOn(userRepository, 'findOneBy').mockResolvedValue(mockUser);
+    findUnique.mockResolvedValue(mockUser);
 
     const result = await strategy.validate(payload);
 
     expect(result).toEqual(mockUser);
-    expect(userRepository.findOneBy).toHaveBeenCalledWith({ id: '1234' });
+    expect(findUnique).toHaveBeenCalledWith({ where: { id: '1234' } });
   });
 
   it('should throw Unauthorized exception if user does not exists', async () => {
@@ -62,7 +58,7 @@ describe('JwtStrategy', () => {
       id: '1234',
     };
 
-    jest.spyOn(userRepository, 'findOneBy').mockResolvedValue(null);
+    findUnique.mockResolvedValue(null);
 
     await expect(strategy.validate(payload)).rejects.toThrow(
       UnauthorizedException,
@@ -76,7 +72,7 @@ describe('JwtStrategy', () => {
     };
     const mockUser = { id: '1234', isActive: false } as User;
 
-    jest.spyOn(userRepository, 'findOneBy').mockResolvedValue(mockUser);
+    findUnique.mockResolvedValue(mockUser);
 
     await expect(strategy.validate(payload)).rejects.toThrow(
       UnauthorizedException,

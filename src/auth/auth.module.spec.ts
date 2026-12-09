@@ -4,9 +4,7 @@ import { PassportModule } from '@nestjs/passport';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppModule } from '../app.module';
 import { AuthService } from './auth.service';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import { User } from './entities/user.entity';
-import { Repository } from 'typeorm';
+import { PrismaService } from '../prisma/prisma.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy } from './strategies/jwt.strategy';
 
@@ -30,10 +28,6 @@ describe('AuthModule', () => {
         {
           provide: AuthService,
           useValue: {},
-        },
-        {
-          provide: getRepositoryToken(User),
-          useClass: Repository,
         },
         {
           provide: ConfigService,
@@ -67,6 +61,12 @@ describe('AuthModule', () => {
     const provider = module.get<JwtStrategy>(JwtStrategy);
 
     expect(provider).toBeDefined();
+  });
+
+  it('should have PrismaService available', () => {
+    const prisma = module.get(PrismaService, { strict: false });
+
+    expect(prisma).toBeDefined();
   });
 
   it('should have JwtModule as module', () => {

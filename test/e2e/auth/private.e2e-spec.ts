@@ -1,11 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import * as request from 'supertest';
-import { Repository } from 'typeorm';
+import request = require('supertest');
 
 import { AppModule } from '../../../src/app.module';
-import { User } from '../../../src/auth/entities/user.entity';
+import { PrismaService } from '../../../src/prisma/prisma.service';
 
 import { validate } from 'uuid';
 
@@ -23,7 +21,7 @@ const testingAdminUser = {
 
 describe('AuthModule Private (e2e)', () => {
   let app: INestApplication;
-  let userRepository: Repository<User>;
+  let prisma: PrismaService;
 
   let token: string;
   let adminToken: string;
@@ -41,9 +39,9 @@ describe('AuthModule Private (e2e)', () => {
     );
     await app.init();
 
-    userRepository = app.get<Repository<User>>(getRepositoryToken(User));
-    await userRepository.delete({ email: testingUser.email });
-    await userRepository.delete({ email: testingAdminUser.email });
+    prisma = app.get(PrismaService);
+    await prisma.user.deleteMany({ where: { email: testingUser.email } });
+    await prisma.user.deleteMany({ where: { email: testingAdminUser.email } });
 
     const responseUser = await request(app.getHttpServer())
       .post('/auth/register')
@@ -52,18 +50,18 @@ describe('AuthModule Private (e2e)', () => {
       .post('/auth/register')
       .send(testingAdminUser);
 
-    await userRepository.update(
-      { email: testingAdminUser.email },
-      { roles: ['admin', 'super-user'] },
-    );
+    await prisma.user.update({
+      where: { email: testingAdminUser.email },
+      data: { roles: ['admin', 'super-user'] },
+    });
 
     token = responseUser.body.token;
     adminToken = responseAdminUser.body.token;
   });
 
   afterAll(async () => {
-    await userRepository.delete({ email: testingUser.email });
-    await userRepository.delete({ email: testingAdminUser.email });
+    await prisma.user.deleteMany({ where: { email: testingUser.email } });
+    await prisma.user.deleteMany({ where: { email: testingAdminUser.email } });
     await app.close();
   });
 
