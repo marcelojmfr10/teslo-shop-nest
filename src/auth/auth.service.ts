@@ -4,8 +4,8 @@ import {
   InternalServerErrorException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { PrismaService } from '../prisma/prisma.service';
+import { uniqueViolationMessage } from '../prisma/unique-violation';
 import { User } from './entities/user.entity';
 
 import * as bcrypt from 'bcrypt';
@@ -16,45 +16,38 @@ import { JwtService } from '@nestjs/jwt';
 @Injectable()
 export class AuthService {
   constructor(
-    @InjectRepository(User)
-    private readonly userRepository: Repository<User>,
+    private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
   ) {}
 
   async create(createUserDto: CreateUserDto) {
+    const { password, ...userData } = createUserDto;
+    const email = userData.email.toLowerCase().trim();
+
     try {
-      const { password, ...userData } = createUserDto;
-
-      const user = this.userRepository.create({
-        ...userData,
-        password: bcrypt.hashSync(password, 10),
+      const user = await this.prisma.user.create({
+        data: {
+          ...userData,
+          email,
+          password: bcrypt.hashSync(password, 10),
+        },
       });
-      await this.userRepository.save(user);
-
-      const { password: _, ...userWithoutPassword } = user;
 
       return {
-        user: userWithoutPassword,
+        user,
         token: this.getJwtToken({ id: user.id }),
       };
     } catch (error) {
-      this.handleDBErrors(error);
+      this.handleDBErrors(error, { email });
     }
   }
 
   async login(loginUserDto: LoginUserDto) {
     const { email, password } = loginUserDto;
 
-    const user = await this.userRepository.findOne({
+    const user = await this.prisma.user.findFirst({
       where: { email, isActive: true },
-      select: {
-        email: true,
-        password: true,
-        id: true,
-        fullName: true,
-        isActive: true,
-        roles: true,
-      },
+      omit: { password: false },
     });
 
     if (!user)
@@ -80,8 +73,9 @@ export class AuthService {
     return token;
   }
 
-  private handleDBErrors(error: any): never {
-    if (error.code === '23505') throw new BadRequestException(error.detail);
+  private handleDBErrors(error: unknown, data: object): never {
+    const message = uniqueViolationMessage(error, data);
+    if (message) throw new BadRequestException(message);
 
     console.log(error);
     throw new InternalServerErrorException('Please check server logs');

@@ -7,54 +7,46 @@ import {
 } from '@nestjs/common';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
-import { InjectRepository } from '@nestjs/typeorm';
-import {
-  ArrayContains,
-  Between,
-  DataSource,
-  ILike,
-  In,
-  LessThanOrEqual,
-  MoreThanOrEqual,
-  Repository,
-} from 'typeorm';
-import { Product, ProductImage } from './entities';
+import { PrismaService } from '../prisma/prisma.service';
+import { uniqueViolationMessage } from '../prisma/unique-violation';
+import { Prisma } from '../generated/prisma/client';
 import { PaginationDto } from '../common/dtos/pagination.dto';
 
 import { validate as isUUID } from 'uuid';
 import { User } from '../auth/entities/user.entity';
 
+const imagesQuery = {
+  select: { id: true, url: true },
+  orderBy: { id: 'asc' },
+} satisfies Prisma.Product$imagesArgs;
+
+const normalizeSlug = (slug: string) =>
+  slug.toLowerCase().replaceAll(' ', '_').replaceAll("'", '');
+
 @Injectable()
 export class ProductsService {
   private readonly logger = new Logger('ProductsService');
 
-  constructor(
-    @InjectRepository(Product)
-    private readonly productRepository: Repository<Product>,
-    @InjectRepository(ProductImage)
-    private readonly productImageRepository: Repository<ProductImage>,
-
-    private readonly dataSource: DataSource,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   async create(createProductDto: CreateProductDto, user: User) {
+    // rest
+    const { images = [], ...productDetails } = createProductDto;
+    const slug = normalizeSlug(productDetails.slug || productDetails.title);
+
     try {
-      // rest
-      const { images = [], ...productDetails } = createProductDto;
-
-      // spread
-      const product = this.productRepository.create({
-        ...productDetails,
-        images: images.map((image) =>
-          this.productImageRepository.create({ url: image }),
-        ),
-        user,
+      const product = await this.prisma.product.create({
+        data: {
+          ...productDetails,
+          slug,
+          userId: user.id,
+          images: { create: images.map((url) => ({ url })) },
+        },
       });
-      await this.productRepository.save(product);
 
-      return { ...product, images };
+      return { ...product, images, user };
     } catch (error) {
-      this.handleDBExceptions(error);
+      this.handleDBExceptions(error, { ...productDetails, slug });
     }
   }
 
@@ -71,74 +63,64 @@ export class ProductsService {
 
     const sizesArray = sizes ? sizes.toUpperCase().split(',') : undefined;
 
-    const priceWhere =
-      minPrice !== undefined && maxPrice !== undefined
-        ? Between(minPrice, maxPrice)
-        : minPrice !== undefined
-          ? MoreThanOrEqual(minPrice)
-          : maxPrice !== undefined
-            ? LessThanOrEqual(maxPrice)
-            : undefined;
+    const where: Prisma.ProductWhereInput = {
+      gender: gender || undefined,
+      price: { gte: minPrice, lte: maxPrice },
+      sizes: sizesArray ? { hasEvery: sizesArray } : undefined,
+      title: query ? { contains: query, mode: 'insensitive' } : undefined,
+    };
 
-    const products = await this.productRepository.find({
-      take: limit,
-      skip: offset,
-      relations: {
-        images: true,
-      },
-      order: {
-        id: 'ASC',
-      },
-      where: {
-        gender: gender ? gender : undefined,
-        price: priceWhere,
-        sizes: sizesArray ? ArrayContains(sizesArray) : undefined,
-        title: query ? ILike(`%${query}%`) : undefined,
-      },
-    });
-
-    const totalProducts = await this.productRepository.count({
-      where: {
-        gender: gender ? gender : undefined,
-        price: priceWhere,
-        sizes: sizesArray ? ArrayContains(sizesArray) : undefined,
-        title: query ? ILike(`%${query}%`) : undefined,
-      },
-    });
+    const [products, totalProducts] = await Promise.all([
+      this.prisma.product.findMany({
+        take: limit,
+        skip: offset,
+        where,
+        orderBy: { id: 'asc' },
+        include: { images: imagesQuery, user: true },
+      }),
+      this.prisma.product.count({ where }),
+    ]);
 
     return {
       count: totalProducts,
       pages: Math.ceil(totalProducts / limit),
       products: products.map(({ images, ...rest }) => ({
         ...rest,
-        images: images?.map((img) => img.url),
+        images: images.map((img) => img.url),
       })),
     };
   }
 
   async findOne(term: string) {
-    let product: Product | null = null;
-
-    if (isUUID(term)) {
-      product = await this.productRepository.findOneBy({ id: term });
-    } else {
-      const queryBuilder = this.productRepository.createQueryBuilder('prod'); // alias
-      product = await queryBuilder
-        .where(`UPPER(title) =:title or slug =:slug`, {
-          title: term.toUpperCase(),
-          slug: term.toLowerCase(),
+    const product = isUUID(term)
+      ? await this.prisma.product.findUnique({
+          where: { id: term },
+          include: { images: imagesQuery, user: true },
         })
-        .leftJoinAndSelect('prod.images', 'prodImages')
-        .getOne();
-    }
+      : await this.findByTitleOrSlug(term);
 
     if (!product)
       throw new NotFoundException(`Product with term ${term} not found`);
     return product;
   }
 
+  // SQL directo: `mode: 'insensitive'` usa ILIKE y trataría % y _ como comodines
+  private async findByTitleOrSlug(term: string) {
+    const [match] = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM products
+      WHERE UPPER(title) = ${term.toUpperCase()} OR slug = ${term.toLowerCase()}
+      LIMIT 1`;
+
+    if (!match) return null;
+
+    return this.prisma.product.findUnique({
+      where: { id: match.id },
+      include: { images: imagesQuery },
+    });
+  }
+
   async findOnePlain(term: string) {
-    const { images = [], ...rest } = await this.findOne(term);
+    const { images, ...rest } = await this.findOne(term);
 
     return {
       ...rest,
@@ -149,57 +131,42 @@ export class ProductsService {
   async update(id: string, updateProductDto: UpdateProductDto, user: User) {
     const { images, ...toUpdate } = updateProductDto;
 
-    // buscar producto y cargar las propiedades
-    const product = await this.productRepository.preload({
-      id,
-      ...toUpdate,
-    });
+    const product = await this.prisma.product.findUnique({ where: { id } });
 
     if (!product)
       throw new NotFoundException(`Product with id ${id} not found`);
 
-    // create query runner
-    const queryRunner = this.dataSource.createQueryRunner();
-    // conectarse a la base de datos
-    await queryRunner.connect();
-
-    // iniciar la transacción
-    await queryRunner.startTransaction();
+    const slug = normalizeSlug(toUpdate.slug ?? product.slug);
 
     try {
-      if (images) {
-        await queryRunner.manager.delete(ProductImage, { product: { id } });
-        product.images = images.map((image) =>
-          this.productImageRepository.create({ url: image }),
-        );
-      } // else {
-      // product.images = await this.productImageRepository.findBy({product: {id}});
-      //}
-
-      product.user = user;
-      await queryRunner.manager.save(product);
-      // await this.productRepository.save(product);
-
-      await queryRunner.commitTransaction();
-      await queryRunner.release();
-
-      return this.findOnePlain(id);
-
-      //return product;
+      // la escritura anidada es transaccional
+      await this.prisma.product.update({
+        where: { id },
+        data: {
+          ...toUpdate,
+          slug,
+          userId: user.id,
+          images: images && {
+            deleteMany: {},
+            create: images.map((url) => ({ url })),
+          },
+        },
+      });
     } catch (error) {
-      await queryRunner.rollbackTransaction();
-      await queryRunner.release();
-      this.handleDBExceptions(error);
+      this.handleDBExceptions(error, { ...toUpdate, slug });
     }
+
+    return this.findOnePlain(id);
   }
 
   async remove(id: string) {
     const product = await this.findOne(id);
-    await this.productRepository.remove(product);
+    await this.prisma.product.delete({ where: { id: product.id } });
   }
 
-  private handleDBExceptions(error: any) {
-    if (error.code === '23505') throw new BadRequestException(error.detail);
+  private handleDBExceptions(error: unknown, data: object = {}): never {
+    const message = uniqueViolationMessage(error, data);
+    if (message) throw new BadRequestException(message);
 
     this.logger.error(error);
     throw new InternalServerErrorException(
@@ -208,9 +175,8 @@ export class ProductsService {
   }
 
   async deleteAllProducts() {
-    const query = this.productRepository.createQueryBuilder('product');
     try {
-      return await query.delete().where({}).execute();
+      return await this.prisma.product.deleteMany();
     } catch (error) {
       this.handleDBExceptions(error);
     }

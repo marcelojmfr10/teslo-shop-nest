@@ -7,7 +7,7 @@ Backend de tienda: productos, autenticación JWT con roles, archivos y WebSocket
 - NestJS 11.0.1
 - TypeScript 5.7.3
 - RxJS 7.8.1
-- TypeORM 0.3.25
+- Prisma 7.5
 - PostgreSQL (pg) 8.16.3
 - Socket.IO 4.8.1
 - Jest 29.7.0
@@ -18,6 +18,8 @@ Gestor de paquetes: `pnpm`.
 
 | Comando | Ejecuta |
 |---|---|
+| `pnpm run db:migrate` | `prisma migrate dev && prisma generate` |
+| `pnpm run db:deploy` | `prisma migrate deploy` |
 | `pnpm run build` | `nest build` |
 | `pnpm run format` | `prettier --write "src/**/*.ts" "test/**/*.ts"` |
 | `pnpm start` | `nest start` |
@@ -38,16 +40,18 @@ Gestor de paquetes: `pnpm`.
 | Ruta | Contenido |
 |---|---|
 | `src/auth/` | Registro/login, JWT strategy, guards, decoradores `@Auth`, `@GetUser` |
-| `src/products/` | Productos e imágenes (TypeORM) |
+| `src/products/` | Productos e imágenes |
 | `src/files/` | Subida y entrega de archivos |
 | `src/messages-ws/` | Gateway Socket.IO |
 | `src/seed/` | Datos iniciales |
+| `src/prisma/` | `PrismaService` global |
+| `prisma/` | Esquema y migraciones |
 | `test/e2e/` | Pruebas end-to-end |
 
 ## Arquitectura
 
 - Prefijo `api`, CORS habilitado, Swagger configurado en `main.ts`.
-- TypeORM + PostgreSQL con `autoLoadEntities`.
+- Prisma + PostgreSQL (`@prisma/adapter-pg`). Esquema en `prisma/schema.prisma`, cliente generado en `src/generated/prisma` (no versionado).
 
 ## Convenciones
 
@@ -58,7 +62,7 @@ Gestor de paquetes: `pnpm`.
 
 ## Precauciones
 
-- `synchronize: true`: no usar así en producción.
+- Cambios de esquema: editar `schema.prisma` y `pnpm run db:migrate`. En producción: `pnpm run db:deploy`.
 - Seed: `GET /api/seed`.
 - Consumido por `Angular/09-teslo-shop` y clientes React/Flutter.
 - Variables de entorno: `DB_PASSWORD`, `DB_NAME`, `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `PORT`, `HOST_API`, `JWT_SECRET`. No versionar valores reales.

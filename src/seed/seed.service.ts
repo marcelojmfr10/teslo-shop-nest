@@ -1,9 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ProductsService } from '../products/products.service';
 import { initialData } from './data/seed-data';
-import { InjectRepository } from '@nestjs/typeorm';
+import { PrismaService } from '../prisma/prisma.service';
 import { User } from '../auth/entities/user.entity';
-import { Repository } from 'typeorm';
 
 import * as bcrypt from 'bcrypt';
 
@@ -11,7 +10,7 @@ import * as bcrypt from 'bcrypt';
 export class SeedService {
   constructor(
     private readonly productsService: ProductsService,
-    @InjectRepository(User) private readonly userRepository: Repository<User>,
+    private readonly prisma: PrismaService,
   ) {}
 
   async runSeed() {
@@ -24,27 +23,29 @@ export class SeedService {
   private async deleteTables() {
     await this.productsService.deleteAllProducts();
 
-    const queryBuilder = this.userRepository.createQueryBuilder();
-    await queryBuilder.delete().where({}).execute();
+    await this.prisma.user.deleteMany();
   }
 
   private async insertUsers() {
-    const seedUsers = initialData.users;
-    const users: User[] = [];
-    seedUsers.forEach((user) => {
-      user = { ...user, password: bcrypt.hashSync(user.password, 10) };
-      users.push(this.userRepository.create(user));
-    });
+    const users = initialData.users.map((user) => ({
+      ...user,
+      password: bcrypt.hashSync(user.password, 10),
+    }));
 
-    const dbUsers = await this.userRepository.save(users);
-    return dbUsers[0];
+    await this.prisma.user.createMany({ data: users });
+
+    return this.prisma.user.findUniqueOrThrow({
+      where: { email: users[0].email },
+    });
   }
 
   private async insertNewProducts(user: User) {
     const products = initialData.products;
     const insertPromises: Promise<any>[] = [];
 
-    products.forEach((product) => {
+    // `type` viene en los datos pero no es columna del producto
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    products.forEach(({ type: _type, ...product }) => {
       insertPromises.push(this.productsService.create(product, user));
     });
 
